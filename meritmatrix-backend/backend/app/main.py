@@ -6,7 +6,7 @@ from app.config import get_settings
 from app.logging_config import configure_logging
 from app.routers import (
     academic_years, attendance, auth, audit_logs, calendar_events, class_subjects, classes,
-    notifications, timetable, school_positions,
+    notifications, timetable, school_positions, dashboard,
     country_configurations, enrollments, guardian_accounts, guardian_portal,
     guardians, health, schools, staff, student_guardians, students, subjects,
     teaching_assignments, terms, users, assessments, fees,
@@ -23,6 +23,7 @@ def create_app() -> FastAPI:
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins_list, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
     register_exception_handlers(app)
     app.include_router(health.router)
+    app.include_router(dashboard.router)
     app.include_router(audit_logs.router)
     app.include_router(notifications.router)
     app.include_router(auth.router)
