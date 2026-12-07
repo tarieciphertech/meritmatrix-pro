@@ -3,11 +3,9 @@ import { Link } from 'react-router-dom';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useSchool } from '../lib/school-context';
-import type { EnrollmentResponse, GuardianResponse, StaffResponse, StudentResponse } from '../types';
 import { Button, Card, ErrorBanner, PageHeader, Spinner } from '../components/ui';
 
 interface Counts { students: number | null; guardians: number | null; staff: number | null; enrollments: number | null; }
-const MAX_COUNT_FETCH = 200;
 type Assignment = { id: string; class_name: string; class_code: string; subject_name: string; subject_code: string; start_date: string; end_date?: string | null };
 type Slot = { id: string; weekday: number; start_time: string; end_time: string; room?: string | null; class_name: string; subject_name: string };
 type Assessment = { id: string; title: string; assessment_date?: string | null; class_name: string; subject_name: string; marks_submitted: boolean; is_published: boolean };
@@ -39,19 +37,18 @@ function TeacherDashboard({ schoolId }: { schoolId: string }) {
       api.get<CalendarEvent[]>('/api/v1/calendar-events',{school_id:schoolId,from_date:date,approved_only:true}),
       api.get<Notification[]>('/api/v1/notifications',{school_id:schoolId,limit:100}),
       api.get<AttendanceRow[]>('/api/v1/attendance',{school_id:schoolId,attendance_date:date}),
-      api.get<StudentResponse[]>('/api/v1/students',{school_id:schoolId,limit:200}),
-      api.get<EnrollmentResponse[]>('/api/v1/enrollments',{school_id:schoolId,limit:200}),
+      api.get<Counts>('/api/v1/dashboard/summary',{school_id:schoolId}),
     ]);
     if(requestRef.current!==request)return;
-    const [a,t,as,c,n,at,students,enrollments]=results;
+    const [a,t,as,c,n,at,summary]=results;
     setAssignments(a.status==='fulfilled'?a.value:[]);
     setSlots(t.status==='fulfilled'?t.value:[]);
     setAssessments(as.status==='fulfilled'?as.value:[]);
     setEvents(c.status==='fulfilled'?c.value:[]);
     setNotifications(n.status==='fulfilled'?n.value:[]);
     setAttendance(at.status==='fulfilled'?at.value:[]);
-    setStudentCount(students.status==='fulfilled'?students.value.length:null);
-    setEnrollmentCount(enrollments.status==='fulfilled'?enrollments.value.length:null);
+    setStudentCount(summary.status==='fulfilled'?summary.value.students:null);
+    setEnrollmentCount(summary.status==='fulfilled'?summary.value.enrollments:null);
     const failures=results.filter(r=>r.status==='rejected');
     if(failures.length===results.length)setError('Teacher workspace data could not be loaded. Check your connection and access, then retry.');
     else if(failures.length)setError('Some teacher workspace sections could not be loaded. Available sections are shown; retry to refresh.');
@@ -70,7 +67,7 @@ function TeacherDashboard({ schoolId }: { schoolId: string }) {
   return <div className="space-y-5">
     {error&&<ErrorBanner message={error} onRetry={load}/>}
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-      {[{label:'My classes & subjects',value:activeAssignments.length,detail:'Current active teaching assignments',to:'/timetable'},{label:'Assigned students',value:studentCount===null?'—':studentCount===200?'200+':studentCount,detail:studentCount===200?'At least 200 · list limit reached':'Students in your permitted classes',to:'/students'},{label:'Active enrollments',value:enrollmentCount===null?'—':enrollmentCount===200?'200+':enrollmentCount,detail:enrollmentCount===200?'At least 200 · list limit reached':'Enrollment records in your scope',to:'/students'},{label:"Today's lessons",value:todaySlots.length,detail:'From your school timetable',to:'/timetable'},{label:'Attendance records today',value:attendanceCaptured,detail:'Saved records in your assigned classes',to:'/attendance'},{label:'Draft assessments',value:draftAssessments,detail:'Not yet submitted for review',to:'/assessments'}].map(item=><Link key={item.label} to={item.to}><Card className="h-full p-5 transition-all hover:-translate-y-0.5 hover:shadow-md"><p className="text-sm font-medium text-slate-500">{item.label}</p><p className="mt-2 text-3xl font-semibold text-slate-900">{item.value}</p><p className="mt-1 text-xs text-slate-500">{item.detail}</p></Card></Link>)}
+      {[{label:'My classes & subjects',value:activeAssignments.length,detail:'Current active teaching assignments',to:'/timetable'},{label:'Assigned students',value:studentCount===null?'—':studentCount,detail:'Students in your permitted classes',to:'/students'},{label:'Active enrollments',value:enrollmentCount===null?'—':enrollmentCount,detail:'Enrollment records in your scope',to:'/students'},{label:"Today's lessons",value:todaySlots.length,detail:'From your school timetable',to:'/timetable'},{label:'Attendance records today',value:attendanceCaptured,detail:'Saved records in your assigned classes',to:'/attendance'},{label:'Draft assessments',value:draftAssessments,detail:'Not yet submitted for review',to:'/assessments'}].map(item=><Link key={item.label} to={item.to}><Card className="h-full p-5 transition-all hover:-translate-y-0.5 hover:shadow-md"><p className="text-sm font-medium text-slate-500">{item.label}</p><p className="mt-2 text-3xl font-semibold text-slate-900">{item.value}</p><p className="mt-1 text-xs text-slate-500">{item.detail}</p></Card></Link>)}
     </div>
     <div className="grid gap-5 xl:grid-cols-[1.3fr_1fr]">
       <Card className="overflow-hidden"><div className="flex items-center justify-between border-b border-slate-100 p-4"><div><h2 className="font-semibold text-slate-900">Today's teaching schedule</h2><p className="text-xs text-slate-500">{new Date().toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'})}</p></div><Link className="text-sm font-medium text-indigo-700 hover:underline" to="/timetable">Full timetable →</Link></div>
@@ -96,28 +93,32 @@ export default function DashboardPage() {
   const [counts,setCounts]=useState<Counts>({students:null,guardians:null,staff:null,enrollments:null});
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState<string|null>(null);
-  const activeSchoolIdRef=useRef<string|null>(selectedSchool?.id??null);
+  const selectedSchoolId=selectedSchool?.id??null;
+  const activeSchoolIdRef=useRef<string|null>(selectedSchoolId);
   const requestIdRef=useRef(0);
-  activeSchoolIdRef.current=selectedSchool?.id??null;
-  useEffect(()=>{requestIdRef.current+=1;setCounts({students:null,guardians:null,staff:null,enrollments:null});setError(null);setLoading(false);},[selectedSchool?.id]);
+  activeSchoolIdRef.current=selectedSchoolId;
+  useEffect(()=>{requestIdRef.current+=1;setCounts({students:null,guardians:null,staff:null,enrollments:null});setError(null);setLoading(false);},[selectedSchoolId]);
   const loadCounts=useCallback(async()=>{
     const requestId=++requestIdRef.current;
-    if(!selectedSchool){setCounts({students:null,guardians:null,staff:null,enrollments:null});setLoading(false);return;}
-    const schoolId=selectedSchool.id;setLoading(true);setError(null);const query={school_id:schoolId,limit:MAX_COUNT_FETCH};
-    const [students,guardians,staff,enrollments]=await Promise.allSettled([
-      api.get<StudentResponse[]>('/api/v1/students',query),api.get<GuardianResponse[]>('/api/v1/guardians',query),
-      api.get<StaffResponse[]>('/api/v1/staff',query),api.get<EnrollmentResponse[]>('/api/v1/enrollments',query),
-    ]);
-    if(activeSchoolIdRef.current!==schoolId||requestIdRef.current!==requestId)return;
-    setCounts({students:students.status==='fulfilled'?students.value.length:null,guardians:guardians.status==='fulfilled'?guardians.value.length:null,staff:staff.status==='fulfilled'?staff.value.length:null,enrollments:enrollments.status==='fulfilled'?enrollments.value.length:null});
-    if(students.status==='rejected'&&students.reason instanceof ApiError&&students.reason.status===403)setError('You do not have access to view records for this school.');
-    setLoading(false);
-  },[selectedSchool]);
+    if(!selectedSchoolId){setCounts({students:null,guardians:null,staff:null,enrollments:null});setLoading(false);return;}
+    const schoolId=selectedSchoolId;setLoading(true);setError(null);
+    try {
+      const summary=await api.get<Counts>('/api/v1/dashboard/summary',{school_id:schoolId});
+      if(activeSchoolIdRef.current!==schoolId||requestIdRef.current!==requestId)return;
+      setCounts(summary);
+    } catch(err) {
+      if(activeSchoolIdRef.current!==schoolId||requestIdRef.current!==requestId)return;
+      setCounts({students:null,guardians:null,staff:null,enrollments:null});
+      setError(err instanceof ApiError&&err.status===403?'You do not have access to view records for this school.':err instanceof Error?err.message:'Dashboard counts could not be loaded.');
+    } finally {
+      if(activeSchoolIdRef.current===schoolId&&requestIdRef.current===requestId)setLoading(false);
+    }
+  },[selectedSchoolId]);
   useEffect(()=>{void loadCounts();},[loadCounts]);
   const countCards=[{label:'Students',value:counts.students,to:'/students'},{label:'Guardians',value:counts.guardians,to:'/guardians'},{label:'Staff',value:counts.staff,to:'/staff'},{label:'Enrollments',value:counts.enrollments,to:'/enrollments'}].filter(c=>!isTeacher||['Students','Enrollments'].includes(c.label));
   return <div>
     <PageHeader title={`Welcome, ${user?.first_name??''}`} subtitle={selectedSchool? `Viewing data for ${selectedSchool.name}`:canChooseSchool?'Choose a school below to open its dashboard and records.':'Your assigned school is being loaded.'} actions={selectedSchool&&canChooseSchool?<Button variant="secondary" onClick={()=>selectSchool('')}>← Back to school selection</Button>:undefined}/>
     {schoolError&&<ErrorBanner message={schoolError}/>}
-    {!selectedSchool?<section className="mt-2"><h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-500">Select a school</h2><p className="mb-4 text-sm text-slate-500">Choose a school card to open its dashboard.</p>{schoolsLoading?<Spinner label="Loading your schools…"/>:schools.length===1&&!isSuperAdmin?<Spinner label="Opening your assigned school…"/>:schools.length===0?<Card className="p-6">No schools are available to your account yet. Ask a platform administrator to assign you to a school.</Card>:<div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{schools.map(s=><button key={s.id} type="button" disabled={!s.is_active} onClick={()=>selectSchool(s.id)} className="rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-600 disabled:opacity-60"><Card className="h-full p-5 transition-all hover:-translate-y-0.5 hover:shadow-md"><p className="font-semibold text-slate-900">{s.name}</p><p className="mt-1 text-sm text-slate-500">School code: {s.code}</p><p className="mt-2 text-xs font-semibold text-indigo-700">{s.is_active?'Open school →':'Inactive'}</p></Card></button>)}</div>}</section>:isTeacher?<TeacherDashboard schoolId={selectedSchool.id}/>:loading?<Spinner/>:<><div className="mb-3 flex justify-end"><Button variant="secondary" onClick={()=>void loadCounts()}>Refresh counts</Button></div>{error&&<ErrorBanner message={error}/>}<div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">{countCards.map(c=><Link key={c.label} to={c.to}><Card className="p-5 transition-shadow hover:shadow-md"><p className="text-sm font-medium text-slate-500">{c.label}</p><p className="mt-2 text-3xl font-semibold text-slate-900">{c.value===null?'—':c.value}</p><p className="mt-1 text-xs text-slate-400">{c.value===MAX_COUNT_FETCH?`${MAX_COUNT_FETCH}+ records (page cap reached)`:'from live school data'}</p></Card></Link>)}</div></>}
+    {!selectedSchool?<section className="mt-2"><h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-500">Select a school</h2><p className="mb-4 text-sm text-slate-500">Choose a school card to open its dashboard.</p>{schoolsLoading?<Spinner label="Loading your schools…"/>:schools.length===1&&!isSuperAdmin?<Spinner label="Opening your assigned school…"/>:schools.length===0?<Card className="p-6">No schools are available to your account yet. Ask a platform administrator to assign you to a school.</Card>:<div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{schools.map(s=><button key={s.id} type="button" disabled={!s.is_active} onClick={()=>selectSchool(s.id)} className="rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-600 disabled:opacity-60"><Card className="h-full p-5 transition-all hover:-translate-y-0.5 hover:shadow-md"><p className="font-semibold text-slate-900">{s.name}</p><p className="mt-1 text-sm text-slate-500">School code: {s.code}</p><p className="mt-2 text-xs font-semibold text-indigo-700">{s.is_active?'Open school →':'Inactive'}</p></Card></button>)}</div>}</section>:isTeacher?<TeacherDashboard schoolId={selectedSchool.id}/>:loading?<Spinner/>:<><div className="mb-3 flex justify-end"><Button variant="secondary" onClick={()=>void loadCounts()}>Refresh counts</Button></div>{error&&<ErrorBanner message={error}/>}<div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">{countCards.map(c=><Link key={c.label} to={c.to}><Card className="p-5 transition-shadow hover:shadow-md"><p className="text-sm font-medium text-slate-500">{c.label}</p><p className="mt-2 text-3xl font-semibold text-slate-900">{c.value===null?'—':c.value}</p><p className="mt-1 text-xs text-slate-400">from live school data</p></Card></Link>)}</div></>}
   </div>;
 }
