@@ -110,7 +110,7 @@ const ENTITY_LABELS: Record<string, string> = {
 };
 
 function readable(value: string) {
-  return value.replaceAll('_', ' ').replaceAll('.', ' · ').replace(/\\b\\w/g, letter => letter.toUpperCase());
+  return value.replaceAll('_', ' ').replaceAll('.', ' · ').replace(/\b\w/g, letter => letter.toUpperCase());
 }
 
 function actionLabel(action: string) {
