@@ -2,6 +2,7 @@
 // selected school. Requires a selected school (school_id query param).
 // Uses GET/POST /api/v1/staff?school_id=..., PATCH/DELETE /api/v1/staff/{id}.
 
+import Pagination from '../components/Pagination';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError } from '../lib/api';
 import { useSchool } from '../lib/school-context';
@@ -33,6 +34,8 @@ interface StaffForm extends StaffCreate {
   termination_date: string;
 }
 
+const PAGE_SIZE = 25;
+
 const emptyForm: StaffForm = {
   staff_number: '',
   ec_number: '',
@@ -59,6 +62,8 @@ const statusTone: Record<EmploymentStatus, 'green' | 'slate' | 'amber' | 'red' |
 export default function StaffPage() {
   const { selectedSchool } = useSchool();
   const [staffList, setStaffList] = useState<StaffResponse[]>([]);
+  const [page, setPage] = useState(0);
+  const [hasNextPage, setHasNextPage] = useState(false);
   const [positions, setPositions] = useState<SchoolPosition[]>([]);
   const [effectivePermissions, setEffectivePermissions] = useState<string[]>([]);
   const [positionModalOpen, setPositionModalOpen] = useState(false);
@@ -80,6 +85,7 @@ export default function StaffPage() {
   const load = useCallback(async () => {
     if (!selectedSchool) {
       setStaffList([]);
+      setHasNextPage(false);
       setLoading(false);
       return;
     }
@@ -90,12 +96,13 @@ export default function StaffPage() {
     setError(null);
     try {
       const [list, positionRows, permissionResult] = await Promise.all([
-        api.get<StaffResponse[]>('/api/v1/staff', { school_id: requestSchoolId, limit: 200 }),
+        api.get<StaffResponse[]>('/api/v1/staff', { school_id: requestSchoolId, limit: PAGE_SIZE + 1, offset: page * PAGE_SIZE }),
         api.get<SchoolPosition[]>('/api/v1/school-positions', { school_id: requestSchoolId }),
         api.get<{ position_codes: string[]; permission_names: string[] }>('/api/v1/school-positions/me', { school_id: requestSchoolId }),
       ]);
       if (activeSchoolIdRef.current !== requestSchoolId || loadRequestIdRef.current !== requestId) return;
-      setStaffList(list);
+      setStaffList(list.slice(0, PAGE_SIZE));
+      setHasNextPage(list.length > PAGE_SIZE);
       setPositions(positionRows);
       setEffectivePermissions(permissionResult.permission_names);
     } catch (err) {
@@ -106,12 +113,14 @@ export default function StaffPage() {
     } finally {
       if (activeSchoolIdRef.current === requestSchoolId && loadRequestIdRef.current === requestId) setLoading(false);
     }
-  }, [selectedSchool]);
+  }, [selectedSchool, page]);
 
   useEffect(() => {
     activeSchoolIdRef.current = selectedSchool?.id ?? null;
     loadRequestIdRef.current += 1;
     setStaffList([]);
+    setPage(0);
+    setHasNextPage(false);
     setPositions([]);
     setEffectivePermissions([]);
     setPositionModalOpen(false);
@@ -351,6 +360,7 @@ export default function StaffPage() {
           </Table>
         </Card>
       )}
+      <Pagination page={page} pageSize={PAGE_SIZE} itemCount={staffList.length} hasNext={hasNextPage} onPageChange={setPage} />
 
       <Modal
         open={modalOpen}
