@@ -9,6 +9,7 @@ import { useAuth } from '../lib/auth';
 import type { StudentCreate, StudentResponse, StudentStatus, StudentUpdate } from '../types';
 import { STUDENT_STATUSES } from '../types';
 import StudentGuardiansModal from './StudentGuardiansModal';
+import Pagination from '../components/Pagination';
 import {
   Badge,
   Button,
@@ -25,6 +26,8 @@ import {
   Td,
   Textarea,
 } from '../components/ui';
+
+const PAGE_SIZE = 25;
 
 const emptyForm: StudentCreate = {
   student_number: '',
@@ -60,6 +63,8 @@ export default function StudentsPage() {
   const isTeacher = (user?.roles ?? []).some((role) => role.name === 'TEACHER');
   const canManageStudents = !isTeacher && (user?.roles ?? []).some((role) => ['SUPER_ADMIN', 'SCHOOL_ADMIN'].includes(role.name));
   const [students, setStudents] = useState<StudentResponse[]>([]);
+  const [page, setPage] = useState(0);
+  const [hasNextPage, setHasNextPage] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -76,6 +81,7 @@ export default function StudentsPage() {
   const load = useCallback(async () => {
     if (!selectedSchool) {
       setStudents([]);
+      setHasNextPage(false);
       setLoading(false);
       return;
     }
@@ -88,10 +94,12 @@ export default function StudentsPage() {
     try {
       const list = await api.get<StudentResponse[]>('/api/v1/students', {
         school_id: requestSchoolId,
-        limit: 200,
+        limit: PAGE_SIZE + 1,
+        offset: page * PAGE_SIZE,
       });
       if (activeSchoolIdRef.current !== requestSchoolId || loadRequestIdRef.current !== requestId) return;
-      setStudents(list);
+      setStudents(list.slice(0, PAGE_SIZE));
+      setHasNextPage(list.length > PAGE_SIZE);
     } catch (err) {
       if (activeSchoolIdRef.current === requestSchoolId && loadRequestIdRef.current === requestId) {
         setStudents([]);
@@ -100,12 +108,14 @@ export default function StudentsPage() {
     } finally {
       if (activeSchoolIdRef.current === requestSchoolId && loadRequestIdRef.current === requestId) setLoading(false);
     }
-  }, [selectedSchool]);
+  }, [selectedSchool, page]);
 
   useEffect(() => {
     activeSchoolIdRef.current = selectedSchool?.id ?? null;
     loadRequestIdRef.current += 1;
     setStudents([]);
+    setPage(0);
+    setHasNextPage(false);
     setError(null);
     setModalOpen(false);
     setEditingStudent(null);
@@ -273,6 +283,7 @@ export default function StudentsPage() {
           </Table>
         </Card>
       )}
+      <Pagination page={page} pageSize={PAGE_SIZE} itemCount={students.length} hasNext={hasNextPage} onPageChange={setPage} />
 
       <Modal
         open={modalOpen}

@@ -4,6 +4,7 @@
 // POST /api/v1/enrollments/{id}/complete|withdraw|cancel.
 // Also fetches students, academic years, and classes for dropdowns.
 
+import Pagination from '../components/Pagination';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError } from '../lib/api';
 import { useSchool } from '../lib/school-context';
@@ -33,6 +34,8 @@ import {
   Td,
   Textarea,
 } from '../components/ui';
+
+const PAGE_SIZE = 25;
 
 const statusTone: Record<EnrollmentStatus, 'green' | 'slate' | 'amber' | 'red' | 'indigo'> = {
   active: 'green',
@@ -67,6 +70,8 @@ const emptyForm: EnrollmentForm = {
 export default function EnrollmentsPage() {
   const { selectedSchool } = useSchool();
   const [enrollments, setEnrollments] = useState<EnrollmentResponse[]>([]);
+  const [page, setPage] = useState(0);
+  const [hasNextPage, setHasNextPage] = useState(false);
   const [students, setStudents] = useState<StudentResponse[]>([]);
   const [academicYears, setAcademicYears] = useState<AcademicYearResponse[]>([]);
   const [classes, setClasses] = useState<ClassResponse[]>([]);
@@ -84,6 +89,7 @@ export default function EnrollmentsPage() {
   const load = useCallback(async () => {
     if (!selectedSchool) {
       setEnrollments([]); setStudents([]); setAcademicYears([]); setClasses([]);
+      setHasNextPage(false);
       setLoading(false);
       return;
     }
@@ -96,7 +102,8 @@ export default function EnrollmentsPage() {
       const [enrollmentsList, studentsList, yearsList, classesList] = await Promise.all([
         api.get<EnrollmentResponse[]>('/api/v1/enrollments', {
           school_id: requestSchoolId,
-          limit: 200,
+          limit: PAGE_SIZE + 1,
+          offset: page * PAGE_SIZE,
         }),
         api.get<StudentResponse[]>('/api/v1/students', {
           school_id: requestSchoolId,
@@ -110,7 +117,8 @@ export default function EnrollmentsPage() {
         }),
       ]);
       if (activeSchoolIdRef.current !== requestSchoolId || loadRequestIdRef.current !== requestId) return;
-      setEnrollments(enrollmentsList);
+      setEnrollments(enrollmentsList.slice(0, PAGE_SIZE));
+      setHasNextPage(enrollmentsList.length > PAGE_SIZE);
       setStudents(studentsList);
       setAcademicYears(yearsList);
       setClasses(classesList);
@@ -122,12 +130,14 @@ export default function EnrollmentsPage() {
     } finally {
       if (activeSchoolIdRef.current === requestSchoolId && loadRequestIdRef.current === requestId) setLoading(false);
     }
-  }, [selectedSchool]);
+  }, [selectedSchool, page]);
 
   useEffect(() => {
     activeSchoolIdRef.current = selectedSchool?.id ?? null;
     loadRequestIdRef.current += 1;
     setEnrollments([]); setStudents([]); setAcademicYears([]); setClasses([]);
+    setPage(0);
+    setHasNextPage(false);
     setError(null);
     setModalOpen(false);
     setEditingEnrollment(null);
@@ -314,6 +324,7 @@ export default function EnrollmentsPage() {
           </Table>
         </Card>
       )}
+      <Pagination page={page} pageSize={PAGE_SIZE} itemCount={enrollments.length} hasNext={hasNextPage} onPageChange={setPage} />
 
       <Modal
         open={modalOpen}
