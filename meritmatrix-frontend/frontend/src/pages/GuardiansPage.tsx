@@ -2,6 +2,7 @@
 // selected school. Requires a selected school (school_id query param).
 // Uses GET/POST /api/v1/guardians?school_id=..., PATCH/DELETE /api/v1/guardians/{id}.
 
+import Pagination from '../components/Pagination';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError } from '../lib/api';
 import { useSchool } from '../lib/school-context';
@@ -21,6 +22,8 @@ import {
   Td,
 } from '../components/ui';
 
+const PAGE_SIZE = 25;
+
 const emptyForm: GuardianCreate = {
   first_name: '',
   middle_name: '',
@@ -35,6 +38,8 @@ const emptyForm: GuardianCreate = {
 export default function GuardiansPage() {
   const { selectedSchool } = useSchool();
   const [guardians, setGuardians] = useState<GuardianResponse[]>([]);
+  const [page, setPage] = useState(0);
+  const [hasNextPage, setHasNextPage] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -49,6 +54,7 @@ export default function GuardiansPage() {
   const load = useCallback(async () => {
     if (!selectedSchool) {
       setGuardians([]);
+      setHasNextPage(false);
       setLoading(false);
       return;
     }
@@ -60,10 +66,12 @@ export default function GuardiansPage() {
     try {
       const list = await api.get<GuardianResponse[]>('/api/v1/guardians', {
         school_id: requestSchoolId,
-        limit: 200,
+        limit: PAGE_SIZE + 1,
+        offset: page * PAGE_SIZE,
       });
       if (activeSchoolIdRef.current !== requestSchoolId || loadRequestIdRef.current !== requestId) return;
-      setGuardians(list);
+      setGuardians(list.slice(0, PAGE_SIZE));
+      setHasNextPage(list.length > PAGE_SIZE);
     } catch (err) {
       if (activeSchoolIdRef.current === requestSchoolId && loadRequestIdRef.current === requestId) {
         setGuardians([]);
@@ -72,7 +80,7 @@ export default function GuardiansPage() {
     } finally {
       if (activeSchoolIdRef.current === requestSchoolId && loadRequestIdRef.current === requestId) setLoading(false);
     }
-  }, [selectedSchool]);
+  }, [selectedSchool, page]);
 
   async function handleCreateAccount(guardian: GuardianResponse) {
     const requestSchoolId = selectedSchool?.id;
@@ -103,6 +111,8 @@ export default function GuardiansPage() {
     activeSchoolIdRef.current = selectedSchool?.id ?? null;
     loadRequestIdRef.current += 1;
     setGuardians([]);
+    setPage(0);
+    setHasNextPage(false);
     setError(null);
     setModalOpen(false);
     setEditingGuardian(null);
@@ -258,6 +268,7 @@ export default function GuardiansPage() {
           </Table>
         </Card>
       )}
+      <Pagination page={page} pageSize={PAGE_SIZE} itemCount={guardians.length} hasNext={hasNextPage} onPageChange={setPage} />
 
       <Modal
         open={modalOpen}
