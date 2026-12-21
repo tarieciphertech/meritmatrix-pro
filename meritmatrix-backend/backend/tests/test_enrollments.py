@@ -37,6 +37,7 @@ def test_create_enrollment(client, make_user, auth_headers, seeded_rbac, db_sess
     data = response.json()
     assert data["student_id"] == str(student.id)
     assert data["status"] == "active"
+    assert data["enrollment_number"].startswith("ENR-TEST001-2024-")
 
 
 def test_duplicate_active_enrollment_rejected(client, make_user, auth_headers, seeded_rbac, db_session):
