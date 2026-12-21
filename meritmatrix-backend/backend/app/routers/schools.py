@@ -8,6 +8,8 @@ Authorization model:
 import uuid
 from typing import List
 
+from sqlalchemy import func, or_
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
@@ -26,7 +28,7 @@ from app.models.role import Role
 from app.models.user_school import UserSchool
 from app.schemas.school import (
     SchoolAdminAccountResponse, SchoolAdminCreate, SchoolAdminPasswordReset, SchoolCreate, SchoolOnboardCreate,
-    SchoolOnboardResponse, SchoolResponse, SchoolUpdate,
+    SchoolOnboardResponse, SchoolResponse, SchoolSearchResponse, SchoolUpdate,
 )
 from app.services.school_service import SchoolService
 from app.services.auth_service import AuthService
@@ -117,6 +119,62 @@ def list_schools(
         if school.logo_url and school.logo_url.startswith("data:image/") else school
         for school in page
     ]
+
+
+@router.get("/search", response_model=SchoolSearchResponse)
+def search_schools(
+    q: str = Query(default="", max_length=100, description="Search school name or code"),
+    limit: int = Query(default=20, ge=1, le=50),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission("schools.read")),
+):
+    """Search accessible active schools using a lightweight paginated response.
+
+    SUPER_ADMIN can search the platform directory. Other users are restricted
+    to their own school memberships; linked staff are additionally pinned to
+    their employment school. Only id and name are returned for selectors.
+    """
+    query = db.query(School.id, School.name).filter(School.is_active.is_(True))
+    term = q.strip()
+    if term:
+        pattern = f"%{term}%"
+        query = query.filter(or_(School.name.ilike(pattern), School.code.ilike(pattern)))
+
+    if SYSTEM_ADMIN_PERMISSION not in _permission_names(current_user):
+        require_teacher_employment_profile(db, current_user)
+        from app.models.staff import Staff
+        staff = db.query(Staff).filter(Staff.user_id == current_user.id).first()
+        if staff is not None:
+            require_staff_school_scope(db, current_user, staff.school_id)
+            query = query.filter(School.id == staff.school_id)
+        else:
+            is_school_admin = any(role.name == "SCHOOL_ADMIN" for role in getattr(current_user, "roles", []))
+            membership_ids = db.query(UserSchool.school_id).filter(
+                UserSchool.user_id == current_user.id
+            ).distinct()
+            if is_school_admin:
+                memberships = [row[0] for row in membership_ids.all()]
+                if len(memberships) != 1:
+                    raise ForbiddenError(
+                        "School administrator accounts must be assigned to exactly one school. "
+                        "Contact the platform super administrator to correct this account.",
+                        code="SCHOOL_ADMIN_SCOPE_DENIED",
+                    )
+                query = query.filter(School.id == memberships[0])
+            else:
+                query = query.filter(School.id.in_(membership_ids))
+
+    total = query.order_by(None).count()
+    rows = query.order_by(School.name.asc(), School.id.asc()).offset(offset).limit(limit).all()
+    items = [{"id": row.id, "name": row.name} for row in rows]
+    return {
+        "items": items,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "has_more": offset + len(items) < total,
+    }
 
 
 @router.get("/admin-accounts", response_model=list[dict])
