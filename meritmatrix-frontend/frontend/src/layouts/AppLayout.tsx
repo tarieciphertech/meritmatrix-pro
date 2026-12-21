@@ -4,7 +4,7 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { useSchool } from '../lib/school-context';
 import { api } from '../lib/api';
-import { Select } from '../components/ui';
+import { Input } from '../components/ui';
 
 const navPermission: Record<string, string> = {
   '/schools': 'schools.read', '/school-configuration': 'schools.configure',
@@ -28,8 +28,18 @@ export default function AppLayout(){
   const {user,logout}=useAuth();const isGuardian=(user?.roles??[]).some(r=>['GUARDIAN','PARENT'].includes(r.name));
   const isSuperAdmin=(user?.roles??[]).some(r=>r.name==='SUPER_ADMIN');const isTeacher=(user?.roles??[]).some(r=>r.name==='TEACHER');
   const isAuditAdmin=(user?.roles??[]).some(r=>['SUPER_ADMIN','SCHOOL_ADMIN'].includes(r.name));
-  const {schools,selectedSchool,selectSchool}=useSchool();const navigate=useNavigate();const [mobileOpen,setMobileOpen]=useState(false);
+  const {schools,selectedSchool,selectSchool,searchSchools}=useSchool();const navigate=useNavigate();const [mobileOpen,setMobileOpen]=useState(false);const [schoolQuery,setSchoolQuery]=useState('');const [schoolResults,setSchoolResults]=useState<{id:string;name:string}[]>([]);const [schoolSearchOpen,setSchoolSearchOpen]=useState(false);
   const isSchoolStaff=(user?.roles??[]).some(r=>r.name==='SCHOOL_STAFF');
+  useEffect(()=>{
+    if(isGuardian||(!isSuperAdmin&&schools.length<=1)){setSchoolResults([]);return;}
+    let active=true;
+    const timer=window.setTimeout(()=>{
+      searchSchools(schoolQuery)
+        .then(items=>{if(active)setSchoolResults(items);})
+        .catch(()=>{if(active)setSchoolResults([]);});
+    },250);
+    return ()=>{active=false;window.clearTimeout(timer);};
+  },[isGuardian,isSuperAdmin,schools.length,schoolQuery,searchSchools]);
   const [positionPermissions,setPositionPermissions]=useState<string[]>([]);
   useEffect(()=>{
     if(!isSchoolStaff||!selectedSchool){setPositionPermissions([]);return;}
@@ -45,6 +55,6 @@ export default function AppLayout(){
   return <div className="h-dvh min-h-0 overflow-hidden bg-slate-50/85 backdrop-blur-sm lg:bg-slate-50/75">
     <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-slate-200 bg-white/92 backdrop-blur-md lg:flex"><div className="flex h-14 shrink-0 items-center gap-2 border-b border-slate-200 px-4"><div className="flex h-8 w-8 items-center justify-center rounded-md bg-indigo-600 text-sm font-bold text-white">M</div><span className="text-sm font-semibold text-slate-900">MeritMatrix Pro</span></div>{sidebar}</aside>
     {mobileOpen&&<div className="fixed inset-0 z-40 lg:hidden"><div className="fixed inset-0 bg-slate-900/50" onClick={()=>setMobileOpen(false)}/><aside className="fixed inset-y-0 left-0 flex h-full w-60 flex-col bg-white shadow-xl"><div className="flex h-14 shrink-0 items-center justify-between border-b border-slate-200 px-4"><span className="text-sm font-semibold text-slate-900">MeritMatrix Pro</span><button type="button" className="rounded-md p-1 text-slate-400" onClick={()=>setMobileOpen(false)} aria-label="Close menu">✕</button></div>{sidebar}</aside></div>}
-    <div className="flex h-full min-h-0 min-w-0 flex-col lg:pl-60"><header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b border-slate-200 bg-white/92 px-4 backdrop-blur-md"><div className="flex items-center gap-3"><button type="button" className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 lg:hidden" onClick={()=>setMobileOpen(true)} aria-label="Open menu">☰</button>{!isGuardian&&(isSuperAdmin||schools.length>1)&&<div className="flex items-center gap-2"><span className="hidden text-xs font-medium uppercase tracking-wide text-slate-400 sm:inline">School</span><Select aria-label="Select school" className="!w-auto min-w-40 max-w-64" value={selectedSchool?.id??''} onChange={e=>selectSchool(e.target.value)}><option value="">{schools.length===0?'No schools available':'Select a school…'}</option>{schools.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</Select></div>}</div><div className="flex items-center gap-3">{user&&<div className="hidden text-right sm:block"><p className="text-sm font-medium text-slate-800">{user.first_name} {user.last_name}</p><p className="text-xs text-slate-500">{user.roles.map(r=>r.name).join(', ')||'No roles'}</p></div>}<button type="button" onClick={handleLogout} className="rounded-md px-3 py-1.5 text-sm font-medium text-slate-600 ring-1 ring-inset ring-slate-300 hover:bg-slate-50">Sign out</button></div></header><main id="main-content" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6"><Outlet/></main></div>
+    <div className="flex h-full min-h-0 min-w-0 flex-col lg:pl-60"><header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b border-slate-200 bg-white/92 px-4 backdrop-blur-md"><div className="flex items-center gap-3"><button type="button" className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 lg:hidden" onClick={()=>setMobileOpen(true)} aria-label="Open menu">☰</button>{!isGuardian&&(isSuperAdmin||schools.length>1)&&<div className="relative flex items-center gap-2"><span className="hidden text-xs font-medium uppercase tracking-wide text-slate-400 sm:inline">School</span><div className="relative"><Input aria-label="Search schools" role="combobox" aria-expanded={schoolSearchOpen} aria-controls="school-search-results" placeholder={selectedSchool?.name??'Search schools…'} value={schoolQuery} onFocus={()=>setSchoolSearchOpen(true)} onChange={e=>{setSchoolQuery(e.target.value);setSchoolSearchOpen(true);}} onKeyDown={e=>{if(e.key==='Escape')setSchoolSearchOpen(false);}} className="!w-48 sm:!w-64" /><span className="pointer-events-none absolute right-3 top-2.5 text-xs text-slate-400">⌕</span>{schoolSearchOpen&&<div id="school-search-results" role="listbox" className="absolute right-0 z-50 mt-1 max-h-72 w-64 overflow-y-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg">{schoolResults.length===0?<p className="px-3 py-2 text-xs text-slate-500">No matching schools</p>:schoolResults.map(s=><button key={s.id} type="button" role="option" aria-selected={selectedSchool?.id===s.id} onClick={()=>{selectSchool(s.id);setSchoolQuery('');setSchoolSearchOpen(false);}} className={`block w-full px-3 py-2 text-left text-sm hover:bg-indigo-50 ${selectedSchool?.id===s.id?'bg-indigo-50 font-semibold text-indigo-700':'text-slate-700'}`}>{s.name}</button>)}</div>}</div></div>}</div><div className="flex items-center gap-3">{user&&<div className="hidden text-right sm:block"><p className="text-sm font-medium text-slate-800">{user.first_name} {user.last_name}</p><p className="text-xs text-slate-500">{user.roles.map(r=>r.name).join(', ')||'No roles'}</p></div>}<button type="button" onClick={handleLogout} className="rounded-md px-3 py-1.5 text-sm font-medium text-slate-600 ring-1 ring-inset ring-slate-300 hover:bg-slate-50">Sign out</button></div></header><main id="main-content" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6"><Outlet/></main></div>
   </div>;
 }

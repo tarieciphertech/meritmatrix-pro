@@ -137,3 +137,18 @@ class SchoolOnboardResponse(BaseModel):
 class SchoolAdminPasswordReset(BaseModel):
     """Set a temporary password for an existing school administrator."""
     password: str = Field(min_length=12, max_length=128)
+
+
+class SchoolOption(BaseModel):
+    """Minimal school representation for searchable selectors."""
+    id: uuid.UUID
+    name: str
+
+
+class SchoolSearchResponse(BaseModel):
+    """Paginated lightweight school search response."""
+    items: list[SchoolOption]
+    total: int
+    limit: int
+    offset: int
+    has_more: bool

@@ -131,3 +131,40 @@ def test_user_without_permission_cannot_create_school(client, make_user, auth_he
     response = client.post("/api/v1/schools", headers=headers, json=payload)
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "PERMISSION_DENIED"
+
+
+def test_search_schools_returns_lightweight_paginated_results(client, make_user, auth_headers, seeded_rbac, db_session):
+    """School search returns only id/name and honours query and pagination."""
+    make_user(email="search-admin@example.com", password="StrongPass123", role_name="SUPER_ADMIN")
+    headers = auth_headers("search-admin@example.com", "StrongPass123")
+    db_session.add_all([
+        School(name="Alpha Primary", code="ALPHA01", city="City", country="Country"),
+        School(name="Alpha Secondary", code="ALPHA02", city="City", country="Country"),
+        School(name="Beta School", code="BETA01", city="City", country="Country"),
+    ])
+    db_session.commit()
+
+    response = client.get("/api/v1/schools/search?q=Alpha&limit=1&offset=0", headers=headers)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["total"] == 2
+    assert len(data["items"]) == 1
+    assert data["has_more"] is True
+    assert set(data["items"][0]) == {"id", "name"}
+    assert "Alpha" in data["items"][0]["name"]
+
+
+def test_search_schools_is_scoped_to_school_membership(client, make_user, auth_headers, seeded_rbac, db_session):
+    """Non-platform users can search only schools to which they belong."""
+    user = make_user(email="scoped-search@example.com", password="StrongPass123", role_name="SCHOOL_ADMIN")
+    assigned = School(name="Assigned Academy", code="ASG001", city="City", country="Country")
+    other = School(name="Other Academy", code="OTH001", city="City", country="Country")
+    db_session.add_all([assigned, other])
+    db_session.flush()
+    db_session.add(UserSchool(user_id=user.id, school_id=assigned.id, school_role="SCHOOL_ADMIN"))
+    db_session.commit()
+    headers = auth_headers("scoped-search@example.com", "StrongPass123")
+
+    response = client.get("/api/v1/schools/search?q=Academy", headers=headers)
+    assert response.status_code == 200, response.text
+    assert [item["id"] for item in response.json()["items"]] == [str(assigned.id)]
