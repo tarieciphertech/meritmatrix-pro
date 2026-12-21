@@ -9,6 +9,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -18,12 +19,15 @@ import type { SchoolResponse } from '../types';
 
 const SELECTED_SCHOOL_KEY = 'meritmatrix.selectedSchoolId';
 
+export interface SchoolOption { id: string; name: string; }
+
 interface SchoolContextValue {
   schools: SchoolResponse[];
   loading: boolean;
   error: string | null;
   selectedSchool: SchoolResponse | null;
   selectSchool: (schoolId: string) => void;
+  searchSchools: (query: string) => Promise<SchoolOption[]>;
   refresh: () => Promise<void>;
 }
 
@@ -35,6 +39,8 @@ export function SchoolProvider({ children }: { children: ReactNode }) {
   const [schools, setSchools] = useState<SchoolResponse[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [selectedSchoolDetails, setSelectedSchoolDetails] = useState<SchoolResponse | null>(null);
+  const selectionRequestRef = useRef(0);
   const [selectedSchoolId, setSelectedSchoolId] = useState<string | null>(
     () => localStorage.getItem(SELECTED_SCHOOL_KEY),
   );
@@ -90,25 +96,54 @@ export function SchoolProvider({ children }: { children: ReactNode }) {
     }
   }, [loading, schools, selectedSchoolId, isSuperAdmin]);
 
+  const searchSchools = useCallback(async (query: string): Promise<SchoolOption[]> => {
+    const result = await api.get<{ items: SchoolOption[] }>('/api/v1/schools/search', {
+      q: query,
+      limit: 20,
+      offset: 0,
+    });
+    return result.items;
+  }, []);
+
   const selectSchool = useCallback((schoolId: string) => {
     const nextSchoolId = schoolId.trim();
+    const requestId = ++selectionRequestRef.current;
     if (!nextSchoolId) {
       setSelectedSchoolId(null);
+      setSelectedSchoolDetails(null);
       localStorage.removeItem(SELECTED_SCHOOL_KEY);
       return;
     }
     setSelectedSchoolId(nextSchoolId);
     localStorage.setItem(SELECTED_SCHOOL_KEY, nextSchoolId);
-  }, []);
+    const cached = schools.find((school) => school.id === nextSchoolId);
+    if (cached) {
+      setSelectedSchoolDetails(cached);
+      return;
+    }
+    setSelectedSchoolDetails(null);
+    void api.get<SchoolResponse>(`/api/v1/schools/${nextSchoolId}`)
+      .then((school) => {
+        if (selectionRequestRef.current === requestId) setSelectedSchoolDetails(school);
+      })
+      .catch(() => {
+        if (selectionRequestRef.current === requestId) {
+          setSelectedSchoolId(null);
+          localStorage.removeItem(SELECTED_SCHOOL_KEY);
+        }
+      });
+  }, [schools]);
 
   const selectedSchool = useMemo(
-    () => schools.find((s) => s.id === selectedSchoolId) ?? null,
-    [schools, selectedSchoolId],
+    () => selectedSchoolDetails?.id === selectedSchoolId
+      ? selectedSchoolDetails
+      : schools.find((s) => s.id === selectedSchoolId) ?? null,
+    [schools, selectedSchoolId, selectedSchoolDetails],
   );
 
   const value = useMemo(
-    () => ({ schools, loading, error, selectedSchool, selectSchool, refresh }),
-    [schools, loading, error, selectedSchool, selectSchool, refresh],
+    () => ({ schools, loading, error, selectedSchool, selectSchool, searchSchools, refresh }),
+    [schools, loading, error, selectedSchool, selectSchool, searchSchools, refresh],
   );
 
   return <SchoolContext.Provider value={value}>{children}</SchoolContext.Provider>;
