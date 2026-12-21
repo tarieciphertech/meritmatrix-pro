@@ -89,12 +89,12 @@ export function SchoolProvider({ children }: { children: ReactNode }) {
   // Persist selection; drop it if the user loses access to that school.
   useEffect(() => {
     if (!loading && selectedSchoolId && schools.length > 0) {
-      if (!schools.some((s) => s.id === selectedSchoolId)) {
+      if (!schools.some((s) => s.id === selectedSchoolId) && selectedSchoolDetails?.id !== selectedSchoolId) {
         setSelectedSchoolId(null);
         localStorage.removeItem(SELECTED_SCHOOL_KEY);
       }
     }
-  }, [loading, schools, selectedSchoolId, isSuperAdmin]);
+  }, [loading, schools, selectedSchoolId, selectedSchoolDetails, isSuperAdmin]);
 
   const searchSchools = useCallback(async (query: string): Promise<SchoolOption[]> => {
     const result = await api.get<{ items: SchoolOption[] }>('/api/v1/schools/search', {
