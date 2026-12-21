@@ -10,6 +10,7 @@ from typing import List, Optional
 from sqlalchemy.orm import Session
 
 from app.models.enrollment import Enrollment, EnrollmentStatus
+from app.models.school import School
 from app.repositories.enrollment_repository import EnrollmentRepository
 from app.schemas.enrollment import EnrollmentCreate, EnrollmentUpdate
 from app.utils.errors import AppError, ConflictError, ForbiddenError, NotFoundError
@@ -138,6 +139,24 @@ class EnrollmentService:
                     code="INVALID_WITHDRAWAL_DATE"
                 )
 
+        # Generate a readable, non-sequential identifier when the caller does
+        # not provide one. The random suffix avoids leaking enrolment volume and
+        # prevents collisions between concurrent requests with overwhelming
+        # probability. Existing manually supplied identifiers remain supported.
+        enrollment_number = payload.enrollment_number
+        if not enrollment_number:
+            school = self.db.get(School, school_id)
+            school_code = (school.code if school else "SCH").upper()
+            year_label = academic_year.start_date.year
+            while True:
+                candidate = f"ENR-{school_code}-{year_label}-{uuid.uuid4().hex[:8].upper()}"
+                exists = self.db.query(Enrollment.id).filter(
+                    Enrollment.enrollment_number == candidate
+                ).first()
+                if exists is None:
+                    enrollment_number = candidate
+                    break
+
         enrollment = Enrollment(
             student_id=payload.student_id,
             academic_year_id=payload.academic_year_id,
@@ -145,7 +164,7 @@ class EnrollmentService:
             enrollment_date=payload.enrollment_date,
             withdrawal_date=payload.withdrawal_date,
             status=payload.status,
-            enrollment_number=payload.enrollment_number,
+            enrollment_number=enrollment_number,
             notes=payload.notes,
         )
         self.repo.create(enrollment)
